@@ -37,6 +37,7 @@ class MonitorSuiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=f"{DOMAIN}_{entry.title}",
             update_interval=update_interval(interval_seconds),
         )
@@ -48,4 +49,8 @@ class MonitorSuiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except MonitorSuiteAuthenticationError as err:
             raise ConfigEntryAuthFailed("API token was rejected") from err
         except MonitorSuiteError as err:
-            raise UpdateFailed(str(err)) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err

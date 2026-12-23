@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.0
+
+- New Disk busy sensor: how much of the last 30 seconds the root disk was busy, with I/O pressure as its `pressure` attribute. Created once the agent reports it (Monitor Suite Agent 2.10.0 or later).
+- CPU usage gains a `pressure` attribute: the share of the last minute in which work had to wait for the CPU.
+- Memory usage gains `pressure` and `swap_usage` (percent of swap and zram in use; left out on hosts without swap).
+- Network status gains `errors`, `dropped`, and `link_changes`: totals since boot for the monitored interface.
+- RAID status sensors gain `mismatch_sectors` from the last check or repair.
+- Older agents keep working; the new values simply appear once the agent reports them.
+- Supports only the latest Home Assistant: 2026.12.3 and Python 3.14.
+- Tests moved to Home Assistant's own `pytest-homeassistant` package. The old `pytest-homeassistant-custom-component` is discontinued and no longer works on current Home Assistant.
+
+## 0.5.1
+
+- Storage failures become Home Assistant repairs: a RAID array that is degraded or failed, and a disk whose SMART status is failed. Each repair clears by itself once the problem is gone, and all of them are removed when the integration is unloaded. Warnings, rebuilds, and checks stay in their sensors.
+- Input voltage and fan speed are created only on machines that report them, and removed on machines that never do, instead of staying unavailable forever.
+- Input voltage, fan speed, and last boot are diagnostic sensors.
+- A failed update shows a translated "Can't reach Monitor Suite" error.
+- Unloading raises an error when the sensor platform can't be unloaded, instead of returning a silent failure.
+
+## 0.4.0
+
+- Graphics-card sensors for each NVIDIA card the agent reports (Monitor Suite Agent 2.9.0 or later): status (with name, performance state, limit reason, and the applications using it), usage (with video encoder and decoder use and clocks), temperature (with the slowdown temperature), memory usage (with used and total memory), and power (with the power limit and fan speed).
+- A card that stops answering keeps its sensors, shown as unavailable.
+- Agents without graphics-card support report no cards and need no change.
+
+## 0.3.18
+
+- Saving options reloads the integration by itself (`OptionsFlowWithReload`), replacing the manual update listener.
+
 ## 0.3.17
 
 - Updated the options-flow test to accept Home Assistant 2025.12.2 returning `errors: null` for a valid form.

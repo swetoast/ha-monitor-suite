@@ -76,6 +76,9 @@
       "disk_write": {
         "name": "Disk write"
       },
+      "disk_busy": {
+        "name": "Disk busy"
+      },
       "last_boot": {
         "name": "Last boot"
       },
@@ -106,6 +109,25 @@
           "up": "Up",
           "down": "Down"
         }
+      },
+      "gpu_status": {
+        "name": "{name} status",
+        "state": {
+          "ok": "Healthy",
+          "limited": "Limited"
+        }
+      },
+      "gpu_usage": {
+        "name": "{name} usage"
+      },
+      "gpu_temperature": {
+        "name": "{name} temperature"
+      },
+      "gpu_memory_usage": {
+        "name": "{name} memory usage"
+      },
+      "gpu_power": {
+        "name": "{name} power"
       }
     }
   },
@@ -118,6 +140,25 @@
           "update_interval": "Update interval"
         }
       }
+    }
+  },
+  "issues": {
+    "raid_degraded": {
+      "title": "RAID {array} on {host} is degraded",
+      "description": "{host} reports RAID array **{array}** as degraded: {active} of {expected} disks are working. It still serves data, but another disk failure can lose it. Replace the failed disk and let the array rebuild; this clears by itself once the array is healthy or rebuilding."
+    },
+    "raid_failed": {
+      "title": "RAID {array} on {host} has failed",
+      "description": "{host} reports RAID array **{array}** as failed ({active} of {expected} disks working). Its data may be unavailable. This clears by itself once the array is back."
+    },
+    "smart_failed": {
+      "title": "Disk {disk} on {host} is failing",
+      "description": "{host} reports SMART status **failed** for disk **{disk}**. Back up what's on it and replace it. This clears by itself once the disk no longer reports failed."
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Can't reach Monitor Suite: {error}"
     }
   }
 }

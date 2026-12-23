@@ -8,6 +8,7 @@ from datetime import datetime
 from numbers import Real
 from typing import Any
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -17,9 +18,11 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
     UnitOfDataRate,
     UnitOfElectricPotential,
     UnitOfPower,
+    UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -29,6 +32,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTRIBUTION, CONF_DEVICE_ID, DOMAIN
 from .coordinator import MonitorSuiteCoordinator
+
+PARALLEL_UPDATES = 0
 
 ValueFn = Callable[[dict[str, Any]], Any]
 AttributesFn = Callable[[dict[str, Any]], dict[str, Any] | None]
@@ -80,7 +85,26 @@ def _cpu_attributes(data: dict[str, Any]) -> dict[str, Any] | None:
     frequency = cpu.get("frequency_mhz")
     if isinstance(frequency, Real) and not isinstance(frequency, bool):
         attributes["frequency"] = frequency
+    pressure = _number(data, ("pressure", "cpu_percent"))
+    if pressure is not None:
+        attributes["pressure"] = pressure
     return attributes or None
+
+
+def _memory_attributes(data: dict[str, Any]) -> dict[str, Any] | None:
+    attributes: dict[str, Any] = {}
+    pressure = _number(data, ("pressure", "memory_percent"))
+    if pressure is not None:
+        attributes["pressure"] = pressure
+    swap = _number(data, ("swap", "used_percent"))
+    if swap is not None:
+        attributes["swap_usage"] = swap
+    return attributes or None
+
+
+def _disk_busy_attributes(data: dict[str, Any]) -> dict[str, Any] | None:
+    pressure = _number(data, ("pressure", "io_percent"))
+    return {"pressure": pressure} if pressure is not None else None
 
 
 def _fan_attributes(data: dict[str, Any]) -> dict[str, Any] | None:
@@ -136,6 +160,11 @@ def _network_attributes(data: dict[str, Any]) -> dict[str, Any] | None:
     upload = network.get("upload_bytes_per_second")
     if isinstance(upload, Real) and not isinstance(upload, bool):
         attributes["upload"] = upload
+    # Totals since boot on the selected interface
+    for key in ("errors", "dropped", "link_changes"):
+        value = network.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            attributes[key] = value
     return attributes or None
 
 
@@ -145,6 +174,8 @@ class MonitorSuiteSensorDescription(SensorEntityDescription):
 
     value_fn: ValueFn
     attributes_fn: AttributesFn | None = None
+    # Hardware readings not every machine has: created only once the agent reports them
+    reported_only: bool = False
 
 
 CORE_SENSORS: tuple[MonitorSuiteSensorDescription, ...] = (
@@ -174,6 +205,7 @@ CORE_SENSORS: tuple[MonitorSuiteSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         value_fn=lambda data: _number(data, ("memory", "used_percent")),
+        attributes_fn=_memory_attributes,
     ),
     MonitorSuiteSensorDescription(
         key="storage_usage",
@@ -196,19 +228,23 @@ CORE_SENSORS: tuple[MonitorSuiteSensorDescription, ...] = (
     MonitorSuiteSensorDescription(
         key="input_voltage",
         translation_key="input_voltage",
+        entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.VOLTAGE,
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=3,
         value_fn=lambda data: _number(data, ("power", "input_voltage_v")),
+        reported_only=True,
     ),
     MonitorSuiteSensorDescription(
         key="fan_speed",
         translation_key="fan_speed",
+        entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement="rpm",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: _number(data, ("cooling", "fan_speed_rpm")),
         attributes_fn=_fan_attributes,
+        reported_only=True,
     ),
     MonitorSuiteSensorDescription(
         key="network_status",
@@ -237,8 +273,19 @@ CORE_SENSORS: tuple[MonitorSuiteSensorDescription, ...] = (
         ),
     ),
     MonitorSuiteSensorDescription(
+        key="disk_busy",
+        translation_key="disk_busy",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=lambda data: _number(data, ("disk_activity", "busy_percent")),
+        attributes_fn=_disk_busy_attributes,
+        reported_only=True,
+    ),
+    MonitorSuiteSensorDescription(
         key="last_boot",
         translation_key="last_boot",
+        entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda data: _timestamp(data, ("system", "booted_at")),
     ),
@@ -279,15 +326,42 @@ async def async_setup_entry(
             registry.async_remove(entity_entry.entity_id)
 
     coordinator = entry.runtime_data
+    # A reading this machine doesn't report would stay unavailable forever: drop it
+    stable_device_id = str(
+        entry.data.get(CONF_DEVICE_ID) or entry.unique_id or entry.entry_id
+    )
+    for description in CORE_SENSORS:
+        if (
+            description.reported_only
+            and description.value_fn(coordinator.data) is None
+            and (
+                entity_id := registry.async_get_entity_id(
+                    SENSOR_DOMAIN, DOMAIN, f"{stable_device_id}_{description.key}"
+                )
+            )
+        ):
+            registry.async_remove(entity_id)
+
     async_add_entities(
         MonitorSuiteSensor(coordinator, entry, description)
         for description in CORE_SENSORS
+        if not description.reported_only
     )
 
     discovered: set[str] = set()
 
     def discover_entities() -> None:
         new_entities: list[SensorEntity] = []
+
+        for description in CORE_SENSORS:
+            identity = f"core:{description.key}"
+            if (
+                description.reported_only
+                and identity not in discovered
+                and description.value_fn(coordinator.data) is not None
+            ):
+                discovered.add(identity)
+                new_entities.append(MonitorSuiteSensor(coordinator, entry, description))
 
         arrays = coordinator.data.get("raid", {}).get("arrays", [])
         if isinstance(arrays, list):
@@ -301,6 +375,22 @@ async def async_setup_entry(
                     new_entities.append(
                         MonitorSuiteRaidSensor(coordinator, entry, name)
                     )
+
+        cards = coordinator.data.get("gpu", {}).get("devices", [])
+        if isinstance(cards, list):
+            for row in cards:
+                index = row.get("index") if isinstance(row, dict) else None
+                if isinstance(index, bool) or not isinstance(index, int):
+                    continue
+                for description in GPU_SENSORS:
+                    identity = f"gpu:{index}:{description.key}"
+                    if identity not in discovered:
+                        discovered.add(identity)
+                        new_entities.append(
+                            MonitorSuiteGpuSensor(
+                                coordinator, entry, index, description
+                            )
+                        )
 
         devices = coordinator.data.get("smart", {}).get("devices", [])
         if isinstance(devices, list):
@@ -451,6 +541,9 @@ class MonitorSuiteRaidSensor(MonitorSuiteBaseSensor):
         }
         if isinstance(row.get("progress_percent"), Real):
             attributes["progress"] = row["progress_percent"]
+        mismatches = row.get("mismatch_sectors")
+        if isinstance(mismatches, int) and not isinstance(mismatches, bool):
+            attributes["mismatch_sectors"] = mismatches
         return attributes or None
 
 
@@ -516,4 +609,141 @@ class MonitorSuiteSmartStatusSensor(MonitorSuiteSmartSensor):
         remaining_life = row.get("remaining_life_percent")
         if isinstance(remaining_life, Real) and not isinstance(remaining_life, bool):
             attributes["remaining_life"] = remaining_life
+        return attributes or None
+
+
+def _real(value: Any) -> bool:
+    return isinstance(value, Real) and not isinstance(value, bool)
+
+
+@dataclass(frozen=True, kw_only=True)
+class MonitorSuiteGpuDescription(SensorEntityDescription):
+    """Describe one per-card graphics sensor: its state field and explanatory attributes."""
+
+    value_key: str
+    attribute_keys: tuple[tuple[str, str], ...] = ()
+
+
+GPU_SENSORS: tuple[MonitorSuiteGpuDescription, ...] = (
+    MonitorSuiteGpuDescription(
+        key="status",
+        translation_key="gpu_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["ok", "limited"],
+        value_key="status",
+        attribute_keys=(
+            ("name", "name"),
+            ("performance_state", "performance_state"),
+            ("limit_reason", "limit_reason"),
+        ),
+    ),
+    MonitorSuiteGpuDescription(
+        key="usage",
+        translation_key="gpu_usage",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_key="usage_percent",
+        attribute_keys=(
+            ("video_encoder_percent", "video_encoder"),
+            ("video_decoder_percent", "video_decoder"),
+            ("graphics_clock_mhz", "clock"),
+            ("max_graphics_clock_mhz", "max_clock"),
+        ),
+    ),
+    MonitorSuiteGpuDescription(
+        key="temperature",
+        translation_key="gpu_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_key="temperature_c",
+        attribute_keys=(("slowdown_temperature_c", "slowdown_temperature"),),
+    ),
+    MonitorSuiteGpuDescription(
+        key="memory_usage",
+        translation_key="gpu_memory_usage",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_key="memory_used_percent",
+        attribute_keys=(
+            ("memory_used_bytes", "memory_used"),
+            ("memory_total_bytes", "memory_total"),
+        ),
+    ),
+    MonitorSuiteGpuDescription(
+        key="power",
+        translation_key="gpu_power",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_key="power_w",
+        attribute_keys=(
+            ("power_limit_w", "power_limit"),
+            ("fan_speed_percent", "fan_speed"),
+        ),
+    ),
+)
+
+
+class MonitorSuiteGpuSensor(MonitorSuiteBaseSensor):
+    """One measurement for one graphics card; only created when the agent reports the card."""
+
+    entity_description: MonitorSuiteGpuDescription
+
+    def __init__(
+        self,
+        coordinator: MonitorSuiteCoordinator,
+        entry: ConfigEntry,
+        index: int,
+        description: MonitorSuiteGpuDescription,
+    ) -> None:
+        super().__init__(coordinator, entry, f"gpu{index}_{description.key}")
+        self.entity_description = description
+        self._index = index
+        self._attr_translation_placeholders = {"name": f"GPU {index}"}
+
+    def _row(self) -> dict[str, Any] | None:
+        rows = self.coordinator.data.get("gpu", {}).get("devices", [])
+        return _find_named_row(rows, "index", self._index)
+
+    @property
+    def native_value(self) -> Any:
+        """Return the cached value for this card."""
+        row = self._row()
+        if row is None or row.get("status") == "unavailable":
+            return None
+        value = row.get(self.entity_description.value_key)
+        if self.entity_description.device_class == SensorDeviceClass.ENUM:
+            return value if value in (self.entity_description.options or []) else None
+        return value if _real(value) else None
+
+    @property
+    def available(self) -> bool:
+        """Unavailable while the card is not answering; the entity stays registered."""
+        return super().available and self.native_value is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return only the approved explanatory attributes for this measurement."""
+        row = self._row()
+        if row is None:
+            return None
+        attributes = {
+            name: row[key]
+            for key, name in self.entity_description.attribute_keys
+            if row.get(key) is not None
+        }
+        apps = row.get("apps")
+        if self.entity_description.key == "status" and isinstance(apps, list):
+            attributes["apps"] = [
+                {"name": app["name"], "memory_used": app["memory_used_bytes"]}
+                for app in apps
+                if isinstance(app, dict)
+                and isinstance(app.get("name"), str)
+                and _real(app.get("memory_used_bytes"))
+            ]
         return attributes or None

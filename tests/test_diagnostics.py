@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.monitor_suite.const import CONF_API_KEY, CONF_DEVICE_ID, DOMAIN
 from custom_components.monitor_suite.diagnostics import (

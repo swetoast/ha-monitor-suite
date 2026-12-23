@@ -39,6 +39,9 @@
       "disk_write": {
         "default": "mdi:database-arrow-up"
       },
+      "disk_busy": {
+        "default": "mdi:speedometer"
+      },
       "last_boot": {
         "default": "mdi:restart"
       },
@@ -69,6 +72,25 @@
           "up": "mdi:lan-connect",
           "down": "mdi:lan-disconnect"
         }
+      },
+      "gpu_status": {
+        "default": "mdi:expansion-card",
+        "state": {
+          "ok": "mdi:expansion-card",
+          "limited": "mdi:expansion-card-variant"
+        }
+      },
+      "gpu_usage": {
+        "default": "mdi:chip"
+      },
+      "gpu_temperature": {
+        "default": "mdi:thermometer"
+      },
+      "gpu_memory_usage": {
+        "default": "mdi:memory"
+      },
+      "gpu_power": {
+        "default": "mdi:flash"
       }
     }
   }

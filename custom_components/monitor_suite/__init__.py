@@ -6,27 +6,21 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import MonitorSuiteClient, endpoint_id
 from .const import CONF_API_KEY, CONF_DEVICE_ID
 from .coordinator import MonitorSuiteCoordinator
+from .repairs_sync import async_clear_storage_issues, async_sync_storage_issues
 
 _LOGGER = logging.getLogger(__name__)
-
-
-async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload Monitor Suite after config entry options change."""
-    await hass.config_entries.async_reload(entry.entry_id)
-
-
 type MonitorSuiteConfigEntry = ConfigEntry[MonitorSuiteCoordinator]
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: MonitorSuiteConfigEntry
-) -> bool:
+) -> None:
     """Set up Monitor Suite from a config entry."""
     client = MonitorSuiteClient(
         async_get_clientsession(hass),
@@ -37,16 +31,22 @@ async def async_setup_entry(
     coordinator = MonitorSuiteCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
-    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
+
+    @callback
+    def _sync_issues() -> None:
+        async_sync_storage_issues(hass, entry, coordinator.data)
+
+    _sync_issues()
+    entry.async_on_unload(coordinator.async_add_listener(_sync_issues))
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
-    return True
 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: MonitorSuiteConfigEntry
-) -> bool:
+) -> None:
     """Unload Monitor Suite."""
-    return await hass.config_entries.async_unload_platforms(entry, [Platform.SENSOR])
+    await hass.config_entries.async_unload_platforms_or_raise(entry, [Platform.SENSOR])
+    async_clear_storage_issues(hass, entry)
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

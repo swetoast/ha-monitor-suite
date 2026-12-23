@@ -155,6 +155,10 @@ class MonitorSuiteClient:
             raise MonitorSuiteInvalidResponseError("Invalid RAID data")
         if not isinstance(payload["smart"].get("devices"), list):
             raise MonitorSuiteInvalidResponseError("Invalid SMART data")
+        # Graphics cards arrived in agent 2.9.0; older agents simply have none.
+        gpu = payload.get("gpu")
+        if not isinstance(gpu, dict) or not isinstance(gpu.get("devices"), list):
+            payload["gpu"] = {"devices": []}
         return payload
 
 

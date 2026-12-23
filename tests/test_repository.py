@@ -32,10 +32,10 @@ def test_versions_and_repository_metadata() -> None:
     manifest = json.loads((COMPONENT / "manifest.json").read_text())
     assert hacs == {
         "name": "Monitor Suite",
-        "homeassistant": "2025.12.2",
+        "homeassistant": "2026.12.3",
         "hacs": "2.0.0",
     }
-    assert manifest["version"] == "0.3.17"
+    assert manifest["version"] == "0.6.0"
     assert manifest["domain"] == "monitor_suite"
     assert manifest["requirements"] == []
     assert manifest["codeowners"] == ["@swetoast"]
@@ -45,7 +45,8 @@ def test_options_are_isolated_and_meaningful() -> None:
     options = (COMPONENT / "options.py").read_text()
     flow = (COMPONENT / "config_flow.py").read_text()
     coordinator = (COMPONENT / "coordinator.py").read_text()
-    assert "class MonitorSuiteOptionsFlow(OptionsFlow)" in options
+    # Saving options reloads the entry by itself (OptionsFlowWithReload).
+    assert "class MonitorSuiteOptionsFlow(OptionsFlowWithReload)" in options
     assert "CONF_UPDATE_INTERVAL" in options
     assert "MIN_UPDATE_INTERVAL" in options
     assert "MAX_UPDATE_INTERVAL" in options
@@ -88,14 +89,18 @@ def test_sensor_surface_stays_focused() -> None:
         "network_status",
         "disk_read",
         "disk_write",
+        "disk_busy",
         "last_boot",
     ):
         assert f'key="{key}"' in sensor
     for forbidden in (
         "available_bytes",
-        "total_bytes",
         "serial_number",
         "power_on_hours",
+        # Memory and filesystem sizes stay out; graphics-card memory is the exception.
+        '("memory", "total_bytes")',
+        '("root_filesystem", "total_bytes")',
+        '("swap", "total_bytes")',
     ):
         assert forbidden not in sensor
     assert '"power_supply"' in sensor
@@ -242,7 +247,7 @@ def test_cpu_and_fan_compound_sensor_contract() -> None:
     sensor = (COMPONENT / "sensor.py").read_text()
     assert 'attributes["temperature"] = temperature' in sensor
     assert 'attributes["frequency"] = frequency' in sensor
-    assert 'return {"cooling_state": state}' in sensor
+    assert 'attributes["cooling_state"] = state' in sensor
     assert 'key="cpu_frequency"' not in sensor
     assert 'key="cpu_temperature"' not in sensor
     assert 'key="cooling_state"' not in sensor

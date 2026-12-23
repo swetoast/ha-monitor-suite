@@ -3,7 +3,7 @@
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.monitor_suite import async_migrate_entry
 from custom_components.monitor_suite.api import endpoint_id

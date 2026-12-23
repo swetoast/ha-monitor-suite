@@ -31,13 +31,13 @@ The integration polls the agent's `/status` endpoint and shares each response ac
 
 ## Monitor Suite Agent
 
-This integration requires the separate [Monitor Suite Agent](https://github.com/swetoast/Monitor-Suite) running on the Raspberry Pi. The agent collects the system data and provides the authenticated API this integration consumes.
+This integration requires the separate [Monitor Suite Agent](https://github.com/swetoast/Monitor-Suite) running on each monitored Linux machine (Raspberry Pi or amd64). The agent collects the system data and provides the authenticated API this integration consumes.
 
 Installation and configuration for the server live in the [Monitor Suite Agent repository](https://github.com/swetoast/Monitor-Suite).
 
 ## Requirements
 
-- Home Assistant 2025.12.2 or newer
+- Home Assistant 2026.12.3 (the latest release; older versions are not supported)
 - A Monitor Suite Agent reachable from Home Assistant
 - The agent host, port, and API token
 - HACS 2.0.0 or newer when installing through HACS
@@ -79,14 +79,19 @@ After setup, Home Assistant creates a Monitor Suite device with the available en
 The integration creates these core sensors when their values are available:
 
 - Overall status
-- CPU usage with temperature and frequency attributes
-- Memory usage
+- CPU usage with temperature, frequency, and pressure attributes
+- Memory usage with pressure and swap usage attributes
 - Root filesystem usage
 - Power and input voltage
 - Fan speed with cooling-state attribute
-- Network status with interface, link speed, download, and upload attributes
+- Network status with interface, link speed, download, upload, errors, dropped, and link changes attributes
 - Disk read and write rates
+- Disk busy with an I/O pressure attribute (Monitor Suite Agent 2.10.0 or later)
 - Last boot
+
+Input voltage, fan speed, and disk busy are created only on machines that report them.
+
+Pressure is the share of the last minute in which work had to wait for the CPU, memory, or disk. Usage alone can't tell a busy machine from an overloaded one; pressure can.
 
 The compound CPU sensor:
 
@@ -96,6 +101,17 @@ sensor.machine_cpu_usage:
   attributes:
     temperature: 35.3
     frequency: 1500
+    pressure: 1.25
+```
+
+The compound memory sensor:
+
+```yaml
+sensor.machine_memory_usage:
+  state: 29.7
+  attributes:
+    pressure: 0.0
+    swap_usage: 13.9
 ```
 
 The compound fan sensor:
@@ -117,9 +133,14 @@ sensor.machine_network_status:
     link_speed: 1000
     download: 5531
     upload: 8072
+    errors: 0
+    dropped: 0
+    link_changes: 1
 ```
 
-For each detected Linux MD array, the integration creates one RAID status sensor.
+`errors`, `dropped`, and `link_changes` are totals since the machine booted. A rising `link_changes` means the link went down and came back; rising `errors` usually points to a cable, port, or driver. Some network drivers count ignored packets as dropped, so a steady `dropped` total can be normal.
+
+For each detected Linux MD array, the integration creates one RAID status sensor. Its attributes describe the array (level, members, redundancy), the progress of a running rebuild or check, and `mismatch_sectors` from the last check when the kernel reports it.
 
 For each detected SMART device, the integration creates one SMART status sensor. Temperature and remaining life are included as attributes when the agent supplies them:
 
@@ -131,7 +152,13 @@ sensor.machine_nvme0n1_smart_status:
     remaining_life: 98
 ```
 
-Entities are added only when the agent reports the corresponding capability. Raw duplicates, internal counters, serial numbers, power-on hours, total byte counts, and similar low-value fields are intentionally left out.
+For each NVIDIA graphics card the agent reports (Monitor Suite Agent 2.9.0 or later), the integration creates status, usage, temperature, memory usage, and power sensors. The status sensor lists the applications using the card by name only.
+
+## Repairs
+
+Real storage failures also show up under **Settings > System > Repairs**: a RAID array that is degraded or failed, and a disk whose SMART status is failed. Each repair clears by itself once the problem is gone. Warnings, rebuilds, and checks stay in their sensors.
+
+Entities are added only when the agent reports the corresponding capability. Raw duplicates, serial numbers, power-on hours, memory and filesystem byte totals, and similar low-value fields are intentionally left out.
 
 ## Attribute units
 
@@ -143,6 +170,10 @@ Attribute names describe the measurement without embedding the unit.
 - `link_speed`: megabits per second
 - `download`: bytes per second
 - `upload`: bytes per second
+- `pressure`: percent of the last minute
+- `swap_usage`: percent
+- `errors`, `dropped`, `link_changes`: counts since boot
+- `mismatch_sectors`: 512-byte sectors
 
 ## Options
 
